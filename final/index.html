@@ -1,0 +1,434 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Seattle Restaurant Types | Ethan Yang</title>
+    <link href="https://api.mapbox.com/mapbox-gl-js/v3.7.0/mapbox-gl.css" rel="stylesheet">
+    <script src="https://api.mapbox.com/mapbox-gl-js/v3.7.0/mapbox-gl.js"></script>
+    <script src="https://d3js.org/d3.v7.min.js"></script>
+    <style>
+        * {
+            box-sizing: border-box;
+        }
+
+        body {
+            margin: 0;
+            display: grid;
+            grid-template-columns: minmax(320px, 34%) 1fr;
+            font: 15px/1.6 Arial, sans-serif;
+            background: #e9eef2;
+            color: #edf4fa;
+        }
+
+        #sidebar {
+            height: 100vh;
+            overflow-y: auto;
+            padding: 24px;
+            background: #26313d;
+        }
+
+        h1 {
+            margin: 0 0 12px;
+            font-size: 26px;
+            line-height: 1.2;
+        }
+
+        h2 {
+            margin: 20px 0 8px;
+            font-size: 20px;
+        }
+
+        p {
+            margin: 10px 0;
+        }
+
+        .muted,
+        #status,
+        #chart-note {
+            color: #c5d0dc;
+            font-size: 13px;
+        }
+
+        a {
+            color: #a9dcff;
+        }
+
+        label {
+            display: block;
+            margin: 12px 0 5px;
+        }
+
+        select,
+        button {
+            padding: 9px;
+            font: inherit;
+            border: 1px solid #91a7ba;
+            border-radius: 4px;
+            background: #33485b;
+            color: white;
+        }
+
+        select {
+            width: 100%;
+        }
+
+        button {
+            margin-top: 12px;
+            cursor: pointer;
+        }
+
+        :focus-visible {
+            outline: 2px solid #ffb547;
+            outline-offset: 2px;
+        }
+
+        #restaurant-count {
+            color: #ffb547;
+            font-size: 38px;
+            line-height: 1.2;
+        }
+
+        #chart svg {
+            width: 100%;
+            height: auto;
+            display: block;
+        }
+
+        #chart text {
+            fill: #edf4fa;
+            font-size: 12px;
+        }
+
+        #chart .domain,
+        #chart .tick line {
+            stroke: #8595a5;
+        }
+
+        #legend {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 3px 12px;
+            font-size: 13px;
+        }
+
+        .swatch {
+            display: inline-block;
+            width: 12px;
+            height: 12px;
+            border-radius: 50%;
+            margin-right: 7px;
+            border: 1px solid white;
+        }
+
+        #map-panel {
+            position: relative;
+            min-width: 0;
+            height: 100vh;
+            color: #26313d;
+        }
+
+        #map {
+            position: absolute;
+            inset: 0;
+        }
+
+        #locator-box {
+            position: absolute;
+            bottom: 36px;
+            right: 12px;
+            width: 175px;
+            padding: 5px;
+            background: white;
+            border-radius: 4px;
+            font-size: 12px;
+        }
+
+        #locator {
+            height: 130px;
+        }
+
+        .mapboxgl-popup-content {
+            font: 13px/1.6 Arial, sans-serif;
+            max-width: 280px;
+        }
+
+        .hover-popup {
+            pointer-events: none;
+        }
+
+        @media (max-width: 720px) {
+            body {
+                display: block;
+            }
+
+            #sidebar {
+                height: auto;
+            }
+
+            #map-panel {
+                height: 70vh;
+                min-height: 430px;
+            }
+        }
+    </style>
+</head>
+
+<body>
+    <aside id="sidebar">
+        <h1>Seattle Restaurant Types</h1>
+        <p>Explore restaurant patterns across Seattle neighborhoods.</p>
+        <p class="muted">By Ethan Yang · GEOG 458 Final Project</p>
+        <p class="muted">Hover over a neighborhood for its name. Click its area to select it.
+            Click a numbered cluster to zoom in, or a restaurant dot for details.</p>
+        <label for="neighborhood">Neighborhood</label>
+        <select id="neighborhood" disabled>
+            <option value="">All neighborhoods</option>
+        </select>
+        <label for="category">Restaurant type</label>
+        <select id="category" disabled>
+            <option value="">All types</option>
+        </select>
+        <button id="reset" type="button" disabled>Reset view</button>
+        <div aria-live="polite">
+            <h2 id="placename">All neighborhoods</h2>
+            <p id="restaurant-count">Loading…</p>
+            <p class="muted" id="count-note">Restaurant records</p>
+        </div>
+        <h2>Restaurants by type</h2>
+        <div id="chart"></div>
+        <p id="chart-note">Counts reflect both filters, not just the visible map extent.</p>
+        <h2>Map legend</h2>
+        <div id="legend"></div>
+        <p class="muted">Dark numbered circles are clusters: the number is the restaurant count.
+            Small colored dots are individual records. Orange outlines mark selected neighborhoods.</p>
+        <p id="status" role="status">Loading data…</p>
+        <p class="muted">The six most frequent single cuisine tags are shown separately.
+            Other = remaining single tags; Multiple tags = more than one tag;
+            Unknown = no cuisine tag. Each record is counted once.</p>
+        <p class="muted">Sources: © <a href="https://www.openstreetmap.org/copyright" target="_blank"
+                rel="noopener">OpenStreetMap contributors (ODbL)</a>,
+            downloaded November 30, 2026; <a
+                href="https://services.arcgis.com/ZOyb2t4B0UYuYNYH/arcgis/rest/services/nma_nhoods_main/FeatureServer/0"
+                target="_blank" rel="noopener">Seattle neighborhood atlas</a>.
+            Neighborhood boundaries are unofficial. OSM coverage and tags may be incomplete or outdated;
+            these are mapped records, not a complete inventory of operating restaurants.</p>
+    </aside>
+    <main id="map-panel" aria-label="Seattle restaurant map">
+        <div id="map"></div>
+        <div id="locator-box">Seattle · Puget Sound<div id="locator"></div>
+        </div>
+    </main>
+    <script>
+        mapboxgl.accessToken = 'pk.eyJ1IjoieXNrMDExMi1lM24iLCJhIjoiY211enRjMXYzMDE5eTJ4cHN0dGhqMmEweiJ9.XCKoxGAeP5_U2fnJr7G9bQ';
+        const cityBounds = [[-122.44, 47.49], [-122.23, 47.75]];
+        const map = new mapboxgl.Map({
+            container: 'map', style: 'mapbox://styles/mapbox/light-v11', projection: 'mercator',
+            bounds: cityBounds, fitBoundsOptions: { padding: 30 }
+        });
+        map.addControl(new mapboxgl.NavigationControl(), 'top-right');
+        map.addControl(new mapboxgl.ScaleControl({ unit: 'metric' }), 'bottom-left');
+        const locator = new mapboxgl.Map({
+            container: 'locator', style: 'mapbox://styles/mapbox/light-v11',
+            center: [-122.34, 47.60], zoom: 7, interactive: false, attributionControl: false
+        });
+        // The inset rectangle shows the main map's current extent.
+        function viewExtent() {
+            const b = map.getBounds();
+            return {
+                type: 'Feature', properties: {}, geometry: {
+                    type: 'Polygon', coordinates: [[
+                        [b.getWest(), b.getSouth()], [b.getEast(), b.getSouth()],
+                        [b.getEast(), b.getNorth()], [b.getWest(), b.getNorth()], [b.getWest(), b.getSouth()]
+                    ]]
+                }
+            };
+        }
+        locator.on('load', function () {
+            locator.addSource('extent', { type: 'geojson', data: viewExtent() });
+            locator.addLayer({
+                id: 'extent', type: 'line', source: 'extent',
+                paint: { 'line-color': '#d55e00', 'line-width': 2 }
+            });
+        });
+        map.on('moveend', function () {
+            if (locator.getSource('extent')) locator.getSource('extent').setData(viewExtent());
+        });
+
+        map.on('load', async function () {
+            try {
+                const [areas, data] = await Promise.all([
+                    d3.json('./data/seattle_neighborhoods.geojson'), d3.json('./data/restaurants.geojson')
+                ]);
+                const restaurants = data.features;
+                const groups = [
+                    { name: 'Mexican', color: '#e69f00' }, { name: 'Pizza', color: '#d55e00' },
+                    { name: 'Thai', color: '#009e73' }, { name: 'Chinese', color: '#0072b2' },
+                    { name: 'Vietnamese', color: '#56b4e9' }, { name: 'American', color: '#cc79a7' },
+                    { name: 'Multiple tags', color: '#8c6bb1' }, { name: 'Other', color: '#82734f' },
+                    { name: 'Unknown', color: '#888888' }
+                ];
+                const neighborhood = document.getElementById('neighborhood');
+                const category = document.getElementById('category');
+                areas.features.map(f => f.properties.L_HOOD).sort().forEach(function (name) {
+                    neighborhood.add(new Option(name, name));
+                });
+                groups.forEach(g => category.add(new Option(g.name, g.name)));
+                const rows = d3.select('#legend').selectAll('div').data(groups).join('div');
+                rows.append('span').attr('class', 'swatch').style('background', d => d.color);
+                rows.append('span').text(d => d.name);
+
+                // Neighborhood polygons provide context; restaurants use their joined L_HOOD field.
+                map.addSource('areas', { type: 'geojson', data: areas });
+                map.addLayer({
+                    id: 'area-fill', type: 'fill', source: 'areas',
+                    paint: { 'fill-color': '#91a7ba', 'fill-opacity': 0.12 }
+                });
+                map.addLayer({
+                    id: 'area-border', type: 'line', source: 'areas',
+                    paint: { 'line-color': '#687b89', 'line-width': 1 }
+                });
+                map.addLayer({
+                    id: 'area-selected', type: 'line', source: 'areas',
+                    filter: ['==', ['get', 'L_HOOD'], ''],
+                    paint: { 'line-color': '#d55e00', 'line-width': 3 }
+                });
+                map.addSource('restaurants', {
+                    type: 'geojson', data: data,
+                    cluster: true, clusterRadius: 40, clusterMaxZoom: 13
+                });
+                map.addLayer({
+                    id: 'clusters', type: 'circle', source: 'restaurants',
+                    filter: ['has', 'point_count'], paint: {
+                        'circle-color': '#26313d', 'circle-radius': 19,
+                        'circle-stroke-width': 2, 'circle-stroke-color': '#ffffff'
+                    }
+                });
+                map.addLayer({
+                    id: 'cluster-count', type: 'symbol', source: 'restaurants',
+                    filter: ['has', 'point_count'], layout: {
+                        'text-field': ['get', 'point_count_abbreviated'], 'text-size': 12
+                    }, paint: { 'text-color': '#ffffff' }
+                });
+                const pointColor = ['match', ['get', 'category']];
+                groups.forEach(g => pointColor.push(g.name, g.color));
+                pointColor.push('#888888');
+                map.addLayer({
+                    id: 'restaurant-points', type: 'circle', source: 'restaurants',
+                    filter: ['!', ['has', 'point_count']], paint: {
+                        'circle-color': pointColor, 'circle-radius': 5,
+                        'circle-stroke-color': '#ffffff', 'circle-stroke-width': 1
+                    }
+                });
+
+                // Create the D3 chart once, then update it with the same records as the map.
+                const margin = { top: 12, right: 40, bottom: 35, left: 100 };
+                const width = 440 - margin.left - margin.right;
+                const height = 290 - margin.top - margin.bottom;
+                const svg = d3.select('#chart').append('svg').attr('viewBox', '0 0 440 290').attr('role', 'img');
+                const chartTitle = svg.append('title');
+                const chart = svg.append('g').attr('transform', `translate(${margin.left},${margin.top})`);
+                const x = d3.scaleLinear().range([0, width]);
+                const y = d3.scaleBand().domain(groups.map(g => g.name)).range([0, height]).padding(0.22);
+                const xAxis = chart.append('g').attr('transform', `translate(0,${height})`);
+                chart.append('g').call(d3.axisLeft(y).tickSize(0));
+                const bars = chart.append('g');
+                const labels = chart.append('g');
+                const popup = new mapboxgl.Popup({ offset: 12 });
+                const hoverPopup = new mapboxgl.Popup({ closeButton: false, closeOnClick: false, className: 'hover-popup' });
+
+                function updateDashboard() {
+                    popup.remove();
+                    hoverPopup.remove();
+                    const filtered = restaurants.filter(function (f) {
+                        return (!neighborhood.value || f.properties.L_HOOD === neighborhood.value)
+                            && (!category.value || f.properties.category === category.value);
+                    });
+                    // Filter the source BEFORE clustering so cluster counts also match the filters.
+                    map.getSource('restaurants').setData({ type: 'FeatureCollection', features: filtered });
+                    map.setFilter('area-selected', ['==', ['get', 'L_HOOD'], neighborhood.value]);
+                    document.getElementById('placename').textContent = neighborhood.value || 'All neighborhoods';
+                    document.getElementById('restaurant-count').textContent = d3.format(',')(filtered.length);
+                    document.getElementById('count-note').textContent = (category.value || 'All types') + ' · restaurant records';
+                    const series = groups.map(g => ({
+                        ...g,
+                        count: filtered.filter(f => f.properties.category === g.name).length
+                    }));
+                    x.domain([0, Math.max(1, d3.max(series, d => d.count))]).nice();
+                    xAxis.call(d3.axisBottom(x).ticks(4).tickFormat(d3.format('d')));
+                    bars.selectAll('rect').data(series).join('rect')
+                        .attr('x', 0).attr('y', d => y(d.name)).attr('width', d => x(d.count))
+                        .attr('height', y.bandwidth()).attr('fill', d => d.color);
+                    labels.selectAll('text').data(series).join('text')
+                        .attr('x', d => x(d.count) + 5).attr('y', d => y(d.name) + y.bandwidth() / 2)
+                        .attr('dy', '0.35em').text(d => d.count);
+                    chartTitle.text((neighborhood.value || 'All neighborhoods') + ': restaurant counts by type');
+                    document.getElementById('chart-note').textContent = filtered.length
+                        ? 'Counts reflect both filters. The count axis starts at zero and rescales.'
+                        : 'No restaurant records match these filters. Choose another type or reset.';
+                }
+                neighborhood.addEventListener('change', updateDashboard);
+                category.addEventListener('change', updateDashboard);
+                document.getElementById('reset').addEventListener('click', function () {
+                    neighborhood.value = ''; category.value = ''; updateDashboard();
+                    map.fitBounds(cityBounds, { padding: 30 });
+                });
+
+                // One click handler keeps cluster/restaurant clicks from also selecting a polygon.
+                map.on('click', function (event) {
+                    const hit = map.queryRenderedFeatures(event.point,
+                        { layers: ['restaurant-points', 'clusters', 'area-fill'] });
+                    const point = hit.find(f => f.layer.id === 'restaurant-points');
+                    const cluster = hit.find(f => f.layer.id === 'clusters');
+                    hoverPopup.remove();
+                    if (point) {
+                        const p = point.properties;
+                        const content = document.createElement('div');
+                        const name = document.createElement('strong');
+                        name.textContent = p.name || 'Unnamed restaurant'; content.append(name);
+                        const address = p['addr:full'] || [p['addr:housenumber'], p['addr:street']].filter(Boolean).join(' ');
+                        ['Type: ' + p.category, 'Cuisine tags: ' + (p.cuisine || 'Not recorded'),
+                        'Neighborhood: ' + p.L_HOOD, 'Address: ' + (address || 'Not recorded')].forEach(function (text) {
+                            const line = document.createElement('div'); line.textContent = text; content.append(line);
+                        });
+                        popup.setLngLat(point.geometry.coordinates).setDOMContent(content).addTo(map);
+                    } else if (cluster) {
+                        popup.remove();
+                        map.getSource('restaurants').getClusterExpansionZoom(cluster.properties.cluster_id, function (error, zoom) {
+                            if (!error) map.easeTo({ center: cluster.geometry.coordinates, zoom: zoom });
+                        });
+                    } else {
+                        const area = hit.find(f => f.layer.id === 'area-fill');
+                        neighborhood.value = area ? area.properties.L_HOOD : '';
+                        updateDashboard();
+                    }
+                });
+                map.on('mousemove', function (event) {
+                    const hits = map.queryRenderedFeatures(event.point,
+                        { layers: ['restaurant-points', 'clusters', 'area-fill'] });
+                    map.getCanvas().style.cursor = hits.length ? 'pointer' : '';
+                    const area = hits.find(f => f.layer.id === 'area-fill');
+                    const overPoint = hits.some(f => f.layer.id !== 'area-fill');
+                    if (area && !overPoint && !popup.isOpen()) {
+                        hoverPopup.setLngLat(event.lngLat).setText(area.properties.L_HOOD).addTo(map);
+                    } else hoverPopup.remove();
+                });
+                map.getCanvas().addEventListener('mouseleave', () => hoverPopup.remove());
+                neighborhood.disabled = false; category.disabled = false;
+                document.getElementById('reset').disabled = false;
+                updateDashboard();
+                document.getElementById('status').textContent = restaurants.length + ' records · ' + areas.features.length + ' neighborhoods loaded.';
+            } catch (error) {
+                document.getElementById('status').textContent = 'Unable to load dashboard: ' + error.message;
+                console.error(error);
+            }
+        });
+        map.on('error', function (event) {
+            document.getElementById('status').textContent = 'Map error: check the token, connection, and data files.';
+            console.error(event.error);
+        });
+    </script>
+</body>
+
+</html>
