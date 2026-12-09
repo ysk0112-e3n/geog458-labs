@@ -4,7 +4,7 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Seattle Restaurant Types | Ethan Yang</title>
+    <title>Seattle Food Places | Ethan Yang</title>
     <link href="https://api.mapbox.com/mapbox-gl-js/v3.7.0/mapbox-gl.css" rel="stylesheet">
     <script src="https://api.mapbox.com/mapbox-gl-js/v3.7.0/mapbox-gl.js"></script>
     <script src="https://d3js.org/d3.v7.min.js"></script>
@@ -154,6 +154,40 @@
             max-width: 280px;
         }
 
+        #google-dialog {
+            width: min(580px, 94vw);
+            max-height: 85vh;
+            overflow-y: auto;
+            border: 0;
+            border-radius: 8px;
+            padding: 20px;
+            color: #26313d;
+            background: white;
+        }
+
+        #google-dialog::backdrop {
+            background: #0008;
+        }
+
+        #google-dialog h2 {
+            margin-top: 10px;
+        }
+
+        #google-dialog button {
+            margin: 0 0 12px;
+        }
+
+        #google-results,
+        #google-details {
+            color-scheme: light;
+        }
+
+        gmp-place-search,
+        gmp-place-details {
+            display: block;
+            width: 100%;
+        }
+
         .hover-popup {
             pointer-events: none;
         }
@@ -177,8 +211,8 @@
 
 <body>
     <aside id="sidebar">
-        <h1>Seattle Restaurant Types</h1>
-        <p>Explore restaurant patterns across Seattle neighborhoods.</p>
+        <h1>Seattle Food Places</h1>
+        <p>Explore restaurants, cafes and fast food across Seattle neighborhoods.</p>
         <p class="muted">By Ethan Yang · GEOG 458 Final Project</p>
         <p class="muted">Hover over a neighborhood for its name. Click its area to select it.
             Click a numbered cluster to zoom in, or a restaurant dot for details.</p>
@@ -186,41 +220,150 @@
         <select id="neighborhood" disabled>
             <option value="">All neighborhoods</option>
         </select>
-        <label for="category">Restaurant type</label>
+        <label for="venue">Place type</label>
+        <select id="venue" disabled>
+            <option value="">All place types</option>
+        </select>
+        <label for="category">Cuisine / food tag</label>
         <select id="category" disabled>
-            <option value="">All types</option>
+            <option value="">All cuisine / food tags</option>
         </select>
         <button id="reset" type="button" disabled>Reset view</button>
         <div aria-live="polite">
             <h2 id="placename">All neighborhoods</h2>
             <p id="restaurant-count">Loading…</p>
-            <p class="muted" id="count-note">Restaurant records</p>
+            <p class="muted" id="count-note">Food-place records</p>
         </div>
-        <h2>Restaurants by type</h2>
+        <h2>Cuisine / food tags</h2>
         <div id="chart"></div>
         <p id="chart-note">Counts reflect both filters, not just the visible map extent.</p>
         <h2>Map legend</h2>
+        <p class="muted">Shape = place type</p>
+        <div id="shape-legend"
+            style="display:flex;flex-wrap:wrap;gap:12px;background:#eef3f7;color:#26313d;border-radius:4px;padding:6px">
+        </div>
+        <p class="muted">Color = cuisine / food group</p>
         <div id="legend"></div>
-        <p class="muted">Dark numbered circles are clusters: the number is the restaurant count.
-            Small colored dots are individual records. Orange outlines mark selected neighborhoods.</p>
+        <p class="muted">Dark numbered circles are clusters: the number is the food-place count.
+            Individual symbols show place type by shape and cuisine / food group by color. Orange outlines mark selected
+            neighborhoods.</p>
         <p id="status" role="status">Loading data…</p>
-        <p class="muted">The six most frequent single cuisine tags are shown separately.
-            Other = remaining single tags; Multiple tags = more than one tag;
-            Unknown = no cuisine tag. Each record is counted once.</p>
+        <p class="muted">Colors group related tags for display only; all original tags remain searchable. Cross-group
+            records use Mixed groups; no first tag is treated as the primary cuisine. Bar colors represent each tag’s
+            group, while a mixed place has one mixed-color map symbol. All recorded cuisine / food tags can be searched
+            in the dropdown. A place with several tags matches each tag, but is counted once in the total. Unknown means
+            no cuisine tag. Chart shows up to 12 most frequent tags in the current selection; bar counts can overlap.
+        </p>
         <p class="muted">Sources: © <a href="https://www.openstreetmap.org/copyright" target="_blank"
                 rel="noopener">OpenStreetMap contributors (ODbL)</a>,
-            downloaded November 30, 2026; <a
+            OSM snapshot 2026-12-09; <a
                 href="https://services.arcgis.com/ZOyb2t4B0UYuYNYH/arcgis/rest/services/nma_nhoods_main/FeatureServer/0"
                 target="_blank" rel="noopener">Seattle neighborhood atlas</a>.
             Neighborhood boundaries are unofficial. OSM coverage and tags may be incomplete or outdated;
-            these are mapped records, not a complete inventory of operating restaurants.</p>
+            these are mapped food-place records within the neighborhood boundaries, not a complete inventory of
+            operating businesses.</p>
     </aside>
     <main id="map-panel" aria-label="Seattle restaurant map">
         <div id="map"></div>
         <div id="locator-box">Seattle · Puget Sound<div id="locator"></div>
         </div>
     </main>
+    <dialog id="google-dialog" aria-labelledby="google-heading">
+        <button id="google-close" type="button">Close</button>
+        <h2 id="google-heading">Google ratings and reviews</h2>
+        <p id="google-status" role="status"></p>
+        <div id="google-results"></div>
+        <div id="google-details"></div>
+    </dialog>
     <script>
+        // Paste your website-restricted Google key here. No Google requests until a button click.
+        const GOOGLE_MAPS_API_KEY = 'AIzaSyBrRTSkCrG_9bWZ6GC1qAAcDyzdYLoMCxE';
+        let googleLibrary;
+        function loadGooglePlaces() {
+            if (GOOGLE_MAPS_API_KEY === 'YOUR_GOOGLE_MAPS_API_KEY') {
+                return Promise.reject(new Error('Add your Google API key in the HTML first.'));
+            }
+            if (!googleLibrary) {
+                googleLibrary = new Promise(function (resolve, reject) {
+                    const script = document.createElement('script');
+                    const timer = setTimeout(() => reject(new Error('Google loading timed out. Refresh and retry.')), 20000);
+                    window.initRestaurantGoogle = async function () {
+                        clearTimeout(timer);
+                        try { resolve(await google.maps.importLibrary('places')); }
+                        catch (error) { reject(error); }
+                    };
+                    script.src = 'https://maps.googleapis.com/maps/api/js?key='
+                        + encodeURIComponent(GOOGLE_MAPS_API_KEY)
+                        + '&loading=async&v=weekly&callback=initRestaurantGoogle';
+                    script.async = true;
+                    script.onerror = function () {
+                        clearTimeout(timer);
+                        reject(new Error('Could not load Google. Check your connection and refresh.'));
+                    };
+                    document.head.append(script);
+                });
+            }
+            return googleLibrary;
+        }
+        const googleDialog = document.getElementById('google-dialog');
+        const googleStatus = document.getElementById('google-status');
+        const googleResults = document.getElementById('google-results');
+        const googleDetails = document.getElementById('google-details');
+        let googleSession = 0;
+        document.getElementById('google-close').onclick = () => googleDialog.close();
+        googleDialog.addEventListener('close', function () {
+            googleSession++;
+            googleResults.replaceChildren();
+            googleDetails.replaceChildren();
+        });
+        async function showGoogleReviews(properties, coordinates, address) {
+            const session = ++googleSession;
+            googleResults.replaceChildren();
+            googleDetails.replaceChildren();
+            googleDialog.showModal();
+            googleStatus.textContent = 'Loading Google results for ' + properties.name + '…';
+            try {
+                await loadGooglePlaces();
+                if (session !== googleSession) return;
+                const search = document.createElement('gmp-place-search');
+                search.setAttribute('selectable', '');
+                const query = document.createElement('gmp-place-text-search-request');
+                query.locationBias = { lat: coordinates[1], lng: coordinates[0] };
+                query.textQuery = [properties.name, address, 'Seattle WA'].filter(Boolean).join(' ');
+                search.append(document.createElement('gmp-place-all-content'), query);
+                search.addEventListener('gmp-load', function () {
+                    if (session !== googleSession) return;
+                    googleStatus.textContent = search.places.length
+                        ? 'Check the name and address, then select the correct restaurant below. Results are possible matches.'
+                        : 'No Google match found. This record may be outdated or missing from Google.';
+                });
+                search.addEventListener('gmp-error', function () {
+                    if (session === googleSession) googleStatus.textContent =
+                        'Google search failed. Check the API key, website restrictions, enabled APIs and quota.';
+                });
+                search.addEventListener('gmp-select', function (event) {
+                    if (session !== googleSession || !event.place) return;
+                    const details = document.createElement('gmp-place-details');
+                    const request = document.createElement('gmp-place-details-place-request');
+                    request.place = event.place;
+                    details.append(request, document.createElement('gmp-place-all-content'));
+                    googleStatus.textContent = 'Loading the selected restaurant…';
+                    details.addEventListener('gmp-load', function () {
+                        if (!details.isConnected) return;
+                        googleStatus.textContent = 'Google details for your selection. Ratings and reviews may not be available for every restaurant.';
+                        details.scrollIntoView({ block: 'start' });
+                    });
+                    details.addEventListener('gmp-error', function () {
+                        if (details.isConnected) googleStatus.textContent = 'Could not load Google details. Try another result or reopen the panel.';
+                    });
+                    googleDetails.replaceChildren(details);
+                });
+                googleResults.append(search);
+            } catch (error) {
+                if (session === googleSession) googleStatus.textContent = error.message;
+            }
+        }
+
         mapboxgl.accessToken = 'pk.eyJ1IjoieXNrMDExMi1lM24iLCJhIjoiY211enRjMXYzMDE5eTJ4cHN0dGhqMmEweiJ9.XCKoxGAeP5_U2fnJr7G9bQ';
         const cityBounds = [[-122.44, 47.49], [-122.23, 47.75]];
         const map = new mapboxgl.Map({
@@ -262,22 +405,82 @@
                     d3.json('./data/seattle_neighborhoods.geojson'), d3.json('./data/restaurants.geojson')
                 ]);
                 const restaurants = data.features;
+                // Color groups are a display aid; the full original tags remain searchable.
                 const groups = [
-                    { name: 'Mexican', color: '#e69f00' }, { name: 'Pizza', color: '#d55e00' },
-                    { name: 'Thai', color: '#009e73' }, { name: 'Chinese', color: '#0072b2' },
-                    { name: 'Vietnamese', color: '#56b4e9' }, { name: 'American', color: '#cc79a7' },
-                    { name: 'Multiple tags', color: '#8c6bb1' }, { name: 'Other', color: '#82734f' },
-                    { name: 'Unknown', color: '#888888' }
+                    { name: 'East Asian', color: '#0072b2', tags: 'chinese cantonese szechuan taiwanese japanese sushi ramen soba teriyaki bento korean mongolian' },
+                    { name: 'Southeast Asian', color: '#009e73', tags: 'thai vietnamese pho banh_mi filipino cambodian lao malaysian south_east_asian' },
+                    { name: 'South Asian', color: '#b66b00', tags: 'indian nepalese himalayan' },
+                    { name: 'European', color: '#7654a3', tags: 'italian french german greek spanish galician tapas polish russian moldovan georgian irish nordic scandinavian swedish' },
+                    { name: 'Latin / Caribbean', color: '#c44536', tags: 'mexican tex_mex tacos burrito argentinian brazilian colombian peruvian venezuelan guatemalan salvadoran central_american latin latin_american latino caribbean jamaican dominican trinidadian' },
+                    { name: 'Middle Eastern / African', color: '#8a613c', tags: 'middle_eastern arab lebanese persian turkish shawarma falafel doner gyros african egyptian ethiopian kenyan somali moroccan west_african' },
+                    { name: 'North American / Pacific', color: '#bb5791', tags: 'american new_american cajun southern northwestern hawaiian australian poke' },
+                    { name: 'Coffee / tea / sweets', color: '#00858b', tags: 'coffee coffee_shop cafe tea chai matcha boba boba_tea bubble_tea bakery cake chocolate cookie dessert donut frozen_yogurt gelato ice_cream juice milkshake smoothie pastry macarons açaí' },
+                    { name: 'General food / dishes', color: '#777229', tags: 'pizza italian_pizza pasta burger sandwich wrap salad soup seafood fish fish_and_chips chowder chicken fried_chicken wings barbecue grill steak steak_house breakfast brunch pancake bagel bagels biscuit crepe crumpet meat_pie sausage hot_dog fries dumpling dumplings noodle noodles rice_noodle hotpot curry kebab nuts popcorn' },
+                    { name: 'Other specified tags', color: '#556b78', tags: '' },
+                    { name: 'Mixed groups', color: '#333333', tags: '' },
+                    { name: 'Unknown', color: '#999999', tags: 'unknown' }
                 ];
+                const tagGroups = new Map();
+                groups.forEach(g => g.tags.split(' ').filter(Boolean).forEach(tag => tagGroups.set(tag, g.name)));
+                function tagGroup(tag) { return tagGroups.get(tag) || 'Other specified tags'; }
+                function groupColor(name) { return groups.find(g => g.name === name).color; }
+                restaurants.forEach(function (f) {
+                    const matches = [...new Set(f.properties.cuisine_tags.map(tagGroup))];
+                    f.properties.color_group = matches.length === 1 ? matches[0] : 'Mixed groups';
+                });
+                // Draw local icons: no font, external image, or extra network request needed.
+                function placeIcon(type, color) {
+                    const canvas = document.createElement('canvas');
+                    canvas.width = canvas.height = 64;
+                    const c = canvas.getContext('2d');
+                    c.scale(2, 2);
+                    c.fillStyle = color; c.strokeStyle = 'white'; c.lineWidth = 1.5;
+                    c.lineJoin = 'round'; c.lineCap = 'round';
+                    if (type === 'Restaurant') {
+                        c.beginPath(); c.arc(16, 16, 6, 0, Math.PI * 2); c.fill(); c.stroke();
+                    } else if (type === 'Cafe') {
+                        c.beginPath(); c.roundRect(7, 11, 15, 14, 3); c.fill(); c.stroke();
+                        c.strokeStyle = color; c.lineWidth = 3;
+                        c.beginPath(); c.arc(23, 17, 4, -Math.PI / 2, Math.PI / 2); c.stroke();
+                        c.lineWidth = 2;
+                        c.beginPath(); c.moveTo(6, 28); c.lineTo(25, 28); c.stroke();
+                        c.beginPath(); c.moveTo(12, 7); c.lineTo(12, 4); c.moveTo(18, 7); c.lineTo(18, 4); c.stroke();
+                    } else {
+                        c.beginPath(); c.moveTo(5, 14); c.bezierCurveTo(5, 2, 27, 2, 27, 14); c.closePath(); c.fill(); c.stroke();
+                        c.beginPath(); c.roundRect(4, 17, 24, 4, 2); c.fill(); c.stroke();
+                        c.beginPath(); c.roundRect(5, 24, 22, 5, 2); c.fill(); c.stroke();
+                    }
+                    return canvas;
+                }
+                const placeTypes = ['Restaurant', 'Cafe', 'Fast food'];
+                placeTypes.forEach(type => groups.forEach(function (g, i) {
+                    const canvas = placeIcon(type, g.color);
+                    map.addImage(type + '-' + i, canvas.getContext('2d').getImageData(0, 0, 64, 64), { pixelRatio: 2 });
+                }));
+                restaurants.forEach(f => f.properties.symbol_icon = f.properties.category + '-' + groups.findIndex(g => g.name === f.properties.color_group));
+                const venue = document.getElementById('venue');
+                const tagLabel = tag => tag === 'unknown' ? 'Unknown' : tag.replaceAll('_', ' ').replace(/\b\w/g, c => c.toUpperCase());
                 const neighborhood = document.getElementById('neighborhood');
                 const category = document.getElementById('category');
                 areas.features.map(f => f.properties.L_HOOD).sort().forEach(function (name) {
                     neighborhood.add(new Option(name, name));
                 });
-                groups.forEach(g => category.add(new Option(g.name, g.name)));
+                placeTypes.forEach(type => venue.add(new Option(type, type)));
+                [...new Set(restaurants.flatMap(f => f.properties.cuisine_tags))].sort()
+                    .forEach(tag => category.add(new Option(tagLabel(tag), tag)));
                 const rows = d3.select('#legend').selectAll('div').data(groups).join('div');
                 rows.append('span').attr('class', 'swatch').style('background', d => d.color);
                 rows.append('span').text(d => d.name);
+                const shapeLegend = document.getElementById('shape-legend');
+                placeTypes.forEach(function (type) {
+                    const item = document.createElement('span');
+                    const icon = document.createElement('img');
+                    icon.src = placeIcon(type, '#26313d').toDataURL();
+                    icon.alt = ''; icon.width = 32; icon.height = 32;
+                    icon.style.verticalAlign = 'middle';
+                    item.append(icon, document.createTextNode(type));
+                    shapeLegend.append(item);
+                });
 
                 // Neighborhood polygons provide context; restaurants use their joined L_HOOD field.
                 map.addSource('areas', { type: 'geojson', data: areas });
@@ -311,28 +514,28 @@
                         'text-field': ['get', 'point_count_abbreviated'], 'text-size': 12
                     }, paint: { 'text-color': '#ffffff' }
                 });
-                const pointColor = ['match', ['get', 'category']];
-                groups.forEach(g => pointColor.push(g.name, g.color));
-                pointColor.push('#888888');
                 map.addLayer({
-                    id: 'restaurant-points', type: 'circle', source: 'restaurants',
-                    filter: ['!', ['has', 'point_count']], paint: {
-                        'circle-color': pointColor, 'circle-radius': 5,
-                        'circle-stroke-color': '#ffffff', 'circle-stroke-width': 1
+                    id: 'restaurant-points', type: 'symbol', source: 'restaurants',
+                    filter: ['!', ['has', 'point_count']],
+                    layout: {
+                        'icon-image': ['get', 'symbol_icon'],
+                        'icon-size': ['interpolate', ['linear'], ['zoom'], 12, 0.65, 16, 1],
+                        'icon-allow-overlap': true,
+                        'icon-ignore-placement': true
                     }
                 });
 
                 // Create the D3 chart once, then update it with the same records as the map.
-                const margin = { top: 12, right: 40, bottom: 35, left: 100 };
+                const margin = { top: 12, right: 40, bottom: 35, left: 140 };
                 const width = 440 - margin.left - margin.right;
-                const height = 290 - margin.top - margin.bottom;
-                const svg = d3.select('#chart').append('svg').attr('viewBox', '0 0 440 290').attr('role', 'img');
+                const height = 380 - margin.top - margin.bottom;
+                const svg = d3.select('#chart').append('svg').attr('viewBox', '0 0 440 380').attr('role', 'img');
                 const chartTitle = svg.append('title');
                 const chart = svg.append('g').attr('transform', `translate(${margin.left},${margin.top})`);
                 const x = d3.scaleLinear().range([0, width]);
-                const y = d3.scaleBand().domain(groups.map(g => g.name)).range([0, height]).padding(0.22);
+                const y = d3.scaleBand().range([0, height]).padding(0.22);
                 const xAxis = chart.append('g').attr('transform', `translate(0,${height})`);
-                chart.append('g').call(d3.axisLeft(y).tickSize(0));
+                const yAxis = chart.append('g');
                 const bars = chart.append('g');
                 const labels = chart.append('g');
                 const popup = new mapboxgl.Popup({ offset: 12 });
@@ -343,35 +546,39 @@
                     hoverPopup.remove();
                     const filtered = restaurants.filter(function (f) {
                         return (!neighborhood.value || f.properties.L_HOOD === neighborhood.value)
-                            && (!category.value || f.properties.category === category.value);
+                            && (!venue.value || f.properties.category === venue.value)
+                            && (!category.value || f.properties.cuisine_tags.includes(category.value));
                     });
                     // Filter the source BEFORE clustering so cluster counts also match the filters.
                     map.getSource('restaurants').setData({ type: 'FeatureCollection', features: filtered });
                     map.setFilter('area-selected', ['==', ['get', 'L_HOOD'], neighborhood.value]);
                     document.getElementById('placename').textContent = neighborhood.value || 'All neighborhoods';
                     document.getElementById('restaurant-count').textContent = d3.format(',')(filtered.length);
-                    document.getElementById('count-note').textContent = (category.value || 'All types') + ' · restaurant records';
-                    const series = groups.map(g => ({
-                        ...g,
-                        count: filtered.filter(f => f.properties.category === g.name).length
-                    }));
-                    x.domain([0, Math.max(1, d3.max(series, d => d.count))]).nice();
-                    xAxis.call(d3.axisBottom(x).ticks(4).tickFormat(d3.format('d')));
+                    document.getElementById('count-note').textContent = (venue.value || 'All place types') + ' · ' + (category.value ? tagLabel(category.value) : 'All tags') + ' · records';
+                    const tagCounts = new Map();
+                    filtered.forEach(f => f.properties.cuisine_tags.forEach(tag => tagCounts.set(tag, (tagCounts.get(tag) || 0) + 1)));
+                    const series = [...tagCounts].map(([tag, count]) => ({ name: tagLabel(tag), count, color: groupColor(tagGroup(tag)) }))
+                        .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name)).slice(0, 12);
+                    y.domain(series.map(d => d.name));
+                    yAxis.call(d3.axisLeft(y).tickSize(0));
+                    x.domain([0, Math.max(1, d3.max(series, d => d.count) || 0)]).nice();
+                    xAxis.call(d3.axisBottom(x).tickValues(x.ticks(4).filter(Number.isInteger)).tickFormat(d3.format('d')));
                     bars.selectAll('rect').data(series).join('rect')
                         .attr('x', 0).attr('y', d => y(d.name)).attr('width', d => x(d.count))
                         .attr('height', y.bandwidth()).attr('fill', d => d.color);
                     labels.selectAll('text').data(series).join('text')
                         .attr('x', d => x(d.count) + 5).attr('y', d => y(d.name) + y.bandwidth() / 2)
                         .attr('dy', '0.35em').text(d => d.count);
-                    chartTitle.text((neighborhood.value || 'All neighborhoods') + ': restaurant counts by type');
+                    chartTitle.text((neighborhood.value || 'All neighborhoods') + ': food-place counts by cuisine / food tag');
                     document.getElementById('chart-note').textContent = filtered.length
-                        ? 'Counts reflect both filters. The count axis starts at zero and rescales.'
+                        ? 'Top 12 tags within all filters. Multi-tag places appear in several bars; the total counts each record once.'
                         : 'No restaurant records match these filters. Choose another type or reset.';
                 }
                 neighborhood.addEventListener('change', updateDashboard);
                 category.addEventListener('change', updateDashboard);
+                venue.addEventListener('change', updateDashboard);
                 document.getElementById('reset').addEventListener('click', function () {
-                    neighborhood.value = ''; category.value = ''; updateDashboard();
+                    neighborhood.value = ''; category.value = ''; venue.value = ''; updateDashboard();
                     map.fitBounds(cityBounds, { padding: 30 });
                 });
 
@@ -388,10 +595,20 @@
                         const name = document.createElement('strong');
                         name.textContent = p.name || 'Unnamed restaurant'; content.append(name);
                         const address = p['addr:full'] || [p['addr:housenumber'], p['addr:street']].filter(Boolean).join(' ');
-                        ['Type: ' + p.category, 'Cuisine tags: ' + (p.cuisine || 'Not recorded'),
+                        ['Type: ' + p.category, 'Cuisine tags: ' + (p.cuisine || 'Not recorded'), 'Color group: ' + p.color_group,
                         'Neighborhood: ' + p.L_HOOD, 'Address: ' + (address || 'Not recorded')].forEach(function (text) {
                             const line = document.createElement('div'); line.textContent = text; content.append(line);
                         });
+                        const reviewButton = document.createElement('button');
+                        reviewButton.type = 'button';
+                        reviewButton.textContent = 'View Google ratings & reviews';
+                        reviewButton.disabled = !p.name;
+                        if (!p.name) reviewButton.title = 'A restaurant name is needed to search Google.';
+                        reviewButton.addEventListener('click', function (event) {
+                            event.stopPropagation();
+                            showGoogleReviews(p, point.geometry.coordinates, address);
+                        });
+                        content.append(reviewButton);
                         popup.setLngLat(point.geometry.coordinates).setDOMContent(content).addTo(map);
                     } else if (cluster) {
                         popup.remove();
@@ -415,7 +632,7 @@
                     } else hoverPopup.remove();
                 });
                 map.getCanvas().addEventListener('mouseleave', () => hoverPopup.remove());
-                neighborhood.disabled = false; category.disabled = false;
+                neighborhood.disabled = false; category.disabled = false; venue.disabled = false;
                 document.getElementById('reset').disabled = false;
                 updateDashboard();
                 document.getElementById('status').textContent = restaurants.length + ' records · ' + areas.features.length + ' neighborhoods loaded.';
