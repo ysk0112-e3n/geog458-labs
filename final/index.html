@@ -60,6 +60,7 @@
             margin: 12px 0 5px;
         }
 
+        input[type="search"],
         select,
         button {
             padding: 9px;
@@ -70,7 +71,9 @@
             color: white;
         }
 
+        input[type="search"],
         select {
+            box-sizing: border-box;
             width: 100%;
         }
 
@@ -228,6 +231,8 @@
         <select id="category" disabled>
             <option value="">All cuisine / food tags</option>
         </select>
+        <label for="place-name">Search by place name</label>
+        <input type="search" id="place-name" placeholder="Enter part of a name" disabled>
         <button id="reset" type="button" disabled>Reset view</button>
         <div aria-live="polite">
             <h2 id="placename">All neighborhoods</h2>
@@ -236,7 +241,7 @@
         </div>
         <h2>Cuisine / food tags</h2>
         <div id="chart"></div>
-        <p id="chart-note">Counts reflect both filters, not just the visible map extent.</p>
+        <p id="chart-note">Counts reflect all filters, not just the visible map extent.</p>
         <h2>Map legend</h2>
         <p class="muted">Shape = place type</p>
         <div id="shape-legend"
@@ -458,6 +463,7 @@
                     map.addImage(type + '-' + i, canvas.getContext('2d').getImageData(0, 0, 64, 64), { pixelRatio: 2 });
                 }));
                 restaurants.forEach(f => f.properties.symbol_icon = f.properties.category + '-' + groups.findIndex(g => g.name === f.properties.color_group));
+                const nameSearch = document.getElementById('place-name');
                 const venue = document.getElementById('venue');
                 const tagLabel = tag => tag === 'unknown' ? 'Unknown' : tag.replaceAll('_', ' ').replace(/\b\w/g, c => c.toUpperCase());
                 const neighborhood = document.getElementById('neighborhood');
@@ -544,10 +550,12 @@
                 function updateDashboard() {
                     popup.remove();
                     hoverPopup.remove();
+                    const query = nameSearch.value.trim().toLowerCase();
                     const filtered = restaurants.filter(function (f) {
                         return (!neighborhood.value || f.properties.L_HOOD === neighborhood.value)
                             && (!venue.value || f.properties.category === venue.value)
-                            && (!category.value || f.properties.cuisine_tags.includes(category.value));
+                            && (!category.value || f.properties.cuisine_tags.includes(category.value))
+                            && (!query || (f.properties.name || '').toLowerCase().includes(query));
                     });
                     // Filter the source BEFORE clustering so cluster counts also match the filters.
                     map.getSource('restaurants').setData({ type: 'FeatureCollection', features: filtered });
@@ -572,13 +580,14 @@
                     chartTitle.text((neighborhood.value || 'All neighborhoods') + ': food-place counts by cuisine / food tag');
                     document.getElementById('chart-note').textContent = filtered.length
                         ? 'Top 12 tags within all filters. Multi-tag places appear in several bars; the total counts each record once.'
-                        : 'No restaurant records match these filters. Choose another type or reset.';
+                        : 'No food places match. Try another name, clear a filter, or reset.';
                 }
                 neighborhood.addEventListener('change', updateDashboard);
                 category.addEventListener('change', updateDashboard);
+                nameSearch.addEventListener('input', updateDashboard);
                 venue.addEventListener('change', updateDashboard);
                 document.getElementById('reset').addEventListener('click', function () {
-                    neighborhood.value = ''; category.value = ''; venue.value = ''; updateDashboard();
+                    neighborhood.value = ''; category.value = ''; venue.value = ''; nameSearch.value = ''; updateDashboard();
                     map.fitBounds(cityBounds, { padding: 30 });
                 });
 
@@ -632,7 +641,7 @@
                     } else hoverPopup.remove();
                 });
                 map.getCanvas().addEventListener('mouseleave', () => hoverPopup.remove());
-                neighborhood.disabled = false; category.disabled = false; venue.disabled = false;
+                neighborhood.disabled = false; category.disabled = false; venue.disabled = false; nameSearch.disabled = false;
                 document.getElementById('reset').disabled = false;
                 updateDashboard();
                 document.getElementById('status').textContent = restaurants.length + ' records · ' + areas.features.length + ' neighborhoods loaded.';
